@@ -9,8 +9,10 @@ import {
   Droplets,
   ExternalLink,
   MapPin,
+  Megaphone,
   Minus,
   Phone,
+  RouteOff,
   ShieldCheck,
   Waves,
 } from 'lucide-react';
@@ -19,8 +21,15 @@ import type {EvaluatedShelter} from '../utils/shelterExcelParser';
 import type {IneDistrictCensusStats} from '../utils/ineCensusClient';
 import type {LiveHydroSummary} from './HydrologyLivePanel';
 import type {LiveMapSummary} from './AsuncionTopoCanvas';
+import {CustomSelect} from './CustomSelect';
 
-export type SimpleTabTarget = 'mapa' | 'hidrologia' | 'lluvia-cauces' | 'refugios';
+export type SimpleTabTarget =
+  | 'mapa'
+  | 'hidrologia'
+  | 'lluvia-cauces'
+  | 'refugios'
+  | 'aislamiento'
+  | 'boletin';
 
 interface SimplifiedViewProps {
   district: ParaguayDistrict;
@@ -200,24 +209,26 @@ export const SimplifiedView: React.FC<SimplifiedViewProps> = ({
             >
               Tu ciudad o distrito
             </label>
-            <div className="relative">
-              <MapPin
-                className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff] pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
-                aria-hidden="true"
-              />
-              <select
-                id="simple-district-select"
-                value={district.id}
-                onChange={(e) => onSelectDistrict(e.target.value)}
-                className="w-full pl-8 pr-7 py-2 rounded-xl bg-white/95 dark:bg-[#171922] border border-black/[0.1] dark:border-white/[0.14] text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] focus:outline-none focus:ring-2 focus:ring-[#0071e3]/50 shadow-xs"
-              >
-                {sortedDistricts.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <CustomSelect
+              id="simple-district-select"
+              ariaLabel="Tu ciudad o distrito"
+              value={district.id}
+              align="right"
+              onChange={(val) => onSelectDistrict(val)}
+              leadingIcon={
+                <MapPin
+                  className="w-3.5 h-3.5 text-[#33658A] dark:text-[#55DDE0]"
+                  aria-hidden="true"
+                />
+              }
+              options={sortedDistricts.map((d) => ({
+                value: d.id,
+                label: d.name,
+                sublabel: d.department,
+              }))}
+              searchPlaceholder="Buscar ciudad..."
+              className="w-full px-3 py-2 rounded-xl bg-white/95 dark:bg-[#171922] border border-black/[0.1] dark:border-white/[0.14] text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] shadow-xs"
+            />
             <div className="text-[10.5px] text-[#6e6e73] dark:text-[#a1a1aa] mt-1 truncate">
               {district.department} ·{' '}
               {ineStats
@@ -239,9 +250,9 @@ export const SimplifiedView: React.FC<SimplifiedViewProps> = ({
             <span className="text-[12.5px] font-semibold text-[#515154] dark:text-[#a1a1aa]">
               ¿Cómo está el río?
             </span>
-            <span className="w-8 h-8 rounded-xl bg-[#0071e3]/10 dark:bg-[#0a84ff]/18 flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-xl bg-[#33658A]/10 dark:bg-[#33658A]/18 flex items-center justify-center shrink-0">
               <Waves
-                className="w-4 h-4 text-[#0071e3] dark:text-[#2997ff]"
+                className="w-4 h-4 text-[#33658A] dark:text-[#55DDE0]"
                 aria-hidden="true"
               />
             </span>
@@ -280,7 +291,7 @@ export const SimplifiedView: React.FC<SimplifiedViewProps> = ({
           <button
             type="button"
             onClick={() => onOpenSimpleTab('hidrologia')}
-            className="text-left inline-flex items-center gap-1 text-[12px] font-semibold text-[#0071e3] dark:text-[#2997ff] hover:underline underline-offset-4 pt-2 border-t border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+            className="text-left inline-flex items-center gap-1 text-[12px] font-semibold text-[#33658A] dark:text-[#55DDE0] hover:underline underline-offset-4 pt-2 border-t border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
           >
             <span>Ver evolución del río</span>
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -315,7 +326,7 @@ export const SimplifiedView: React.FC<SimplifiedViewProps> = ({
           <button
             type="button"
             onClick={() => onOpenSimpleTab('mapa')}
-            className="text-left inline-flex items-center gap-1 text-[12px] font-semibold text-[#0071e3] dark:text-[#2997ff] hover:underline underline-offset-4 pt-2 border-t border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+            className="text-left inline-flex items-center gap-1 text-[12px] font-semibold text-[#33658A] dark:text-[#55DDE0] hover:underline underline-offset-4 pt-2 border-t border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
           >
             <span>Ver mapa de {district.name}</span>
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -353,12 +364,72 @@ export const SimplifiedView: React.FC<SimplifiedViewProps> = ({
           <button
             type="button"
             onClick={() => onOpenSimpleTab('refugios')}
-            className="text-left inline-flex items-center gap-1 text-[12px] font-semibold text-[#0071e3] dark:text-[#2997ff] hover:underline underline-offset-4 pt-2 border-t border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+            className="text-left inline-flex items-center gap-1 text-[12px] font-semibold text-[#33658A] dark:text-[#55DDE0] hover:underline underline-offset-4 pt-2 border-t border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
           >
             <span>Abrir mapa de refugios</span>
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </article>
+      </section>
+
+      {/* Community tools: Corte Invisible & Boletín WhatsApp / Radio */}
+      <section
+        aria-label="Herramientas comunitarias"
+        className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+      >
+        <button
+          type="button"
+          onClick={() => onOpenSimpleTab('aislamiento')}
+          className="text-left apple-surface rounded-[18px] p-4 flex items-start gap-3 hover:border-amber-500/40 transition-colors cursor-pointer group"
+        >
+          <span className="w-10 h-10 rounded-xl bg-amber-500/12 dark:bg-amber-400/18 flex items-center justify-center shrink-0">
+            <RouteOff
+              className="w-5 h-5 text-amber-700 dark:text-amber-400"
+              aria-hidden="true"
+            />
+          </span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[14px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                Corte Invisible
+              </h2>
+              <ArrowRight
+                className="w-4 h-4 text-[#6e6e73] group-hover:text-amber-700 dark:group-hover:text-amber-400 transition-colors shrink-0"
+                aria-hidden="true"
+              />
+            </div>
+            <p className="text-[12px] leading-relaxed text-[#515154] dark:text-[#b4b4bc]">
+              Detecta zonas altas que siguen secas pero podrían quedar aisladas por agua en sus accesos.
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenSimpleTab('boletin')}
+          className="text-left apple-surface rounded-[18px] p-4 flex items-start gap-3 hover:border-[#33658A]/45 transition-colors cursor-pointer group"
+        >
+          <span className="w-10 h-10 rounded-xl bg-[#33658A]/12 dark:bg-[#55DDE0]/18 flex items-center justify-center shrink-0">
+            <Megaphone
+              className="w-5 h-5 text-[#33658A] dark:text-[#55DDE0]"
+              aria-hidden="true"
+            />
+          </span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[14px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                Boletín WhatsApp y Radio
+              </h2>
+              <ArrowRight
+                className="w-4 h-4 text-[#6e6e73] group-hover:text-[#33658A] dark:group-hover:text-[#55DDE0] transition-colors shrink-0"
+                aria-hidden="true"
+              />
+            </div>
+            <p className="text-[12px] leading-relaxed text-[#515154] dark:text-[#b4b4bc]">
+              Armá al instante una tarjeta PNG, mensaje para grupos vecinales y guion de radio en castellano.
+            </p>
+          </div>
+        </button>
       </section>
 
       {/* Safe Shelters nearby */}
@@ -419,7 +490,7 @@ export const SimplifiedView: React.FC<SimplifiedViewProps> = ({
                       href={s.googleMapsUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-semibold text-[#0071e3] dark:text-[#2997ff] hover:underline whitespace-nowrap"
+                      className="inline-flex items-center gap-1 font-semibold text-[#33658A] dark:text-[#55DDE0] hover:underline whitespace-nowrap"
                     >
                       <span>Cómo llegar</span>
                       <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -435,7 +506,7 @@ export const SimplifiedView: React.FC<SimplifiedViewProps> = ({
             <button
               type="button"
               onClick={() => onOpenSimpleTab('refugios')}
-              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-[#0071e3] hover:bg-[#0077ed] text-white text-xs font-semibold cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-[#33658A] hover:bg-[#2F4858] text-white text-xs font-semibold cursor-pointer transition-colors"
             >
               <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
               Ver refugios
@@ -471,7 +542,7 @@ export const SimplifiedView: React.FC<SimplifiedViewProps> = ({
           <div className="rounded-xl bg-black/[0.025] dark:bg-white/[0.04] p-3.5 space-y-1">
             <div className="text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] inline-flex items-center gap-1.5">
               <Phone
-                className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff]"
+                className="w-3.5 h-3.5 text-[#33658A] dark:text-[#55DDE0]"
                 aria-hidden="true"
               />
               3. Emergencias

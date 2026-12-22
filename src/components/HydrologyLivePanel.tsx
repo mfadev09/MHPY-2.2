@@ -17,6 +17,7 @@ import {
   GeoglowsResponse,
   parseJsonResponseSafe,
 } from '../utils/geoglowsClient';
+import {CustomSelect} from './CustomSelect';
 
 export interface DmhStationReading {
   id: string;
@@ -599,7 +600,7 @@ export const HydrologyLivePanel: React.FC<HydrologyLivePanelProps> = ({
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-4 py-3 border-b border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa]/90 dark:bg-[#171922]/70">
         <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-          <Waves className="w-4 h-4 text-[#0071e3] dark:text-[#2997ff] shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
+          <Waves className="w-4 h-4 text-[#33658A] dark:text-[#55DDE0] shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
           <div className="min-w-0">
             <h2 className="text-[13.5px] sm:text-sm font-semibold tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-snug">
               {simplified ? 'Estado del río' : 'Hidrología en Tiempo Real'}
@@ -642,18 +643,19 @@ export const HydrologyLivePanel: React.FC<HydrologyLivePanelProps> = ({
                 1. Estación Hidrométrica DMH / DINAC
               </span>
               {dmhData && (
-                <select
-                  aria-label="Seleccionar estación DMH"
+                <CustomSelect
+                  ariaLabel="Seleccionar estación DMH"
                   value={activeStation?.code ?? ''}
-                  onChange={(e) => setSelectedStationCode(e.target.value)}
-                  className="w-full sm:w-auto max-w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 border border-black/[0.1] dark:border-white/[0.12] rounded-xl text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0071e3]/50"
-                >
-                  {riverFilteredStations.map((st) => (
-                    <option key={st.id} value={st.code}>
-                      {st.station} · {st.river}
-                    </option>
-                  ))}
-                </select>
+                  align="right"
+                  onChange={(val) => setSelectedStationCode(val)}
+                  options={riverFilteredStations.map((st) => ({
+                    value: st.code,
+                    label: st.station,
+                    sublabel: st.river,
+                  }))}
+                  searchPlaceholder="Buscar estación..."
+                  className="w-full sm:w-auto max-w-full sm:min-w-[210px] px-2.5 py-1.5 text-xs bg-white dark:bg-[#1c1f29] border border-black/[0.1] dark:border-white/[0.12] rounded-xl text-[#1d1d1f] dark:text-[#f5f5f7]"
+                />
               )}
             </div>
 

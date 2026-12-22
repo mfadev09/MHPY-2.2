@@ -21,6 +21,7 @@ import {
   Users,
 } from 'lucide-react';
 import {ParaguayDistrict} from '../data/paraguayDistricts';
+import {CustomSelect} from './CustomSelect';
 import {ToggleSwitch} from './ToggleSwitch';
 import {
   EvaluatedShelter,
@@ -138,6 +139,8 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
   const mapRef = useRef<L.Map | null>(null);
   const baseLayerRef = useRef<L.TileLayer | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const [mapVersion, setMapVersion] = useState<number>(0);
+  const savedViewRef = useRef<{center: [number, number]; zoom: number} | null>(null);
   const markersByIdRef = useRef<Map<string, L.CircleMarker>>(new Map());
 
   const [manualError, setManualError] = useState<string | null>(null);
@@ -167,7 +170,9 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
   useEffect(() => {
     const refreshSize = () => {
       try {
-        mapRef.current?.invalidateSize({animate: false});
+        const el = mapContainerRef.current;
+        if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;
+        mapRef.current?.invalidateSize({animate: false, pan: false});
       } catch {
         /* ignore */
       }
@@ -402,34 +407,89 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
   }, [filteredShelters, groupMode]);
 
   useEffect(() => {
-    if (!mapContainerRef.current || mapRef.current) return;
+    if (!isVisible) {
+      setIsMapFullscreen(false);
+      return;
+    }
+    const container = mapContainerRef.current;
+    if (!container) return;
 
-    const map = L.map(mapContainerRef.current, {
-      center: [district.lat, district.lon],
-      zoom: 12,
-      zoomControl: true,
-    });
+    let cancelled = false;
+    let initRafId = 0;
+    let resizeRafId = 0;
+    let ro: ResizeObserver | null = null;
+    let map: L.Map | null = null;
 
-    const markersLayer = L.layerGroup().addTo(map);
-    mapRef.current = map;
-    markersLayerRef.current = markersLayer;
+    const mountFreshMap = () => {
+      if (cancelled || map) return;
+      if (container.clientWidth === 0 || container.clientHeight === 0) {
+        initRafId = requestAnimationFrame(mountFreshMap);
+        return;
+      }
+
+      const saved = savedViewRef.current;
+      map = L.map(container, {
+        center: saved ? saved.center : [district.lat, district.lon],
+        zoom: saved ? saved.zoom : 12,
+        zoomControl: true,
+        fadeAnimation: false,
+      });
+
+      const markersLayer = L.layerGroup().addTo(map);
+      mapRef.current = map;
+      markersLayerRef.current = markersLayer;
+
+      ro = new ResizeObserver(() => {
+        if (resizeRafId) cancelAnimationFrame(resizeRafId);
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = 0;
+          if (
+            !mapRef.current ||
+            container.clientWidth === 0 ||
+            container.clientHeight === 0
+          ) {
+            return;
+          }
+          try {
+            mapRef.current.invalidateSize({animate: false, pan: false});
+          } catch {
+            /* ignore detached map */
+          }
+        });
+      });
+      ro.observe(container);
+
+      setMapVersion((v) => v + 1);
+    };
+
+    mountFreshMap();
 
     return () => {
-      map.remove();
+      cancelled = true;
+      if (initRafId) cancelAnimationFrame(initRafId);
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
+      ro?.disconnect();
+      if (map) {
+        try {
+          const size = map.getSize();
+          if (size.x > 0 && size.y > 0) {
+            const c = map.getCenter();
+            savedViewRef.current = {
+              center: [c.lat, c.lng],
+              zoom: map.getZoom(),
+            };
+          }
+        } catch {
+          /* ignore */
+        }
+        map.remove();
+      }
       mapRef.current = null;
       baseLayerRef.current = null;
       markersLayerRef.current = null;
     };
-  }, []);
-
-  useEffect(() => {
-    if (isVisible && mapRef.current) {
-      const timer = setTimeout(() => {
-        mapRef.current?.invalidateSize();
-      }, 60);
-      return () => clearTimeout(timer);
-    }
-  }, [isVisible]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isVisible, simplified]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -453,16 +513,18 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
       maxNativeZoom: 18,
       maxZoom: 19,
       attribution,
+      opacity: 1,
       zIndex: 1,
     }).addTo(map);
     layer.bringToBack();
     baseLayerRef.current = layer;
-  }, [mapStyle]);
+  }, [mapStyle, mapVersion]);
 
   const fitMapToShelters = useCallback(
     (list: EvaluatedShelter[]) => {
       const map = mapRef.current;
-      if (!map) return;
+      const el = mapContainerRef.current;
+      if (!map || !el || el.clientWidth === 0 || el.clientHeight === 0) return;
       const coords = list
         .filter((s) => s.lat !== null && s.lon !== null)
         .map((s) => [s.lat!, s.lon!] as [number, number]);
@@ -546,10 +608,11 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
       marker.addTo(layer);
       markersByIdRef.current.set(s.id, marker);
     }
-  }, [filteredShelters, selectedShelterId]);
+  }, [filteredShelters, selectedShelterId, mapVersion]);
 
   const didAutoFitRef = useRef(false);
   useEffect(() => {
+    if (!mapRef.current || mapVersion === 0) return;
     if (evaluatedShelters.length > 0 && !didAutoFitRef.current) {
       const hasCoords = evaluatedShelters.some((s) => s.lat !== null && s.lon !== null);
       if (hasCoords) {
@@ -559,7 +622,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
     } else if (evaluatedShelters.length === 0) {
       didAutoFitRef.current = false;
     }
-  }, [evaluatedShelters, fitMapToShelters]);
+  }, [evaluatedShelters, fitMapToShelters, mapVersion]);
 
   const focusShelterOnMap = (shelter: EvaluatedShelter) => {
     setSelectedShelterId(shelter.id);
@@ -1003,7 +1066,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
               onClick={() => fitMapToShelters(filteredShelters)}
               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-white/[0.06] hover:bg-black/[0.04] dark:hover:bg-white/[0.11] border border-black/[0.09] dark:border-white/[0.11] rounded-full cursor-pointer whitespace-nowrap"
             >
-              <Crosshair className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+              <Crosshair className="w-3.5 h-3.5 text-[#33658A] dark:text-[#55DDE0]" aria-hidden="true" />
               Centrar
             </button>
             <button
@@ -1023,8 +1086,8 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
           <div
             className={
               isMapFullscreen
-                ? 'apple-map-fullscreen bg-slate-100 dark:bg-slate-950 overflow-hidden'
-                : 'relative isolate z-0 w-full h-[340px] sm:h-[400px] bg-slate-100 dark:bg-slate-950 overflow-hidden'
+                ? 'apple-map-fullscreen bg-[#e8ecf2] dark:bg-[#181c26] overflow-hidden'
+                : 'relative isolate z-0 w-full h-[340px] sm:h-[400px] bg-[#e8ecf2] dark:bg-[#181c26] overflow-hidden'
             }
           >
             <div ref={mapContainerRef} className="w-full h-full" />
@@ -1043,7 +1106,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                     aria-label="Centrar puntos"
                     className="apple-map-control h-10 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold active:scale-95 cursor-pointer"
                   >
-                    <Crosshair className="w-4 h-4 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+                    <Crosshair className="w-4 h-4 text-[#33658A] dark:text-[#55DDE0]" aria-hidden="true" />
                     <span className="hidden sm:inline">Centrar</span>
                   </button>
                   <button
@@ -1168,46 +1231,57 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
               </div>
 
               {availableGroups.length > 0 && (
-                <select
-                  aria-label="Filtrar por grupo"
+                <CustomSelect
+                  ariaLabel="Filtrar por grupo"
                   value={groupFilter}
-                  onChange={(e) => setGroupFilter(e.target.value)}
-                  className="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md text-xs"
-                >
-                  <option value="Todos">Todos los sectores</option>
-                  {availableGroups.map((g) => (
-                    <option key={g} value={g}>
-                      Grupo {g}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setGroupFilter(val)}
+                  searchable={false}
+                  options={[
+                    {value: 'Todos', label: 'Todos los sectores'},
+                    ...availableGroups.map((g) => ({
+                      value: g,
+                      label: `Grupo ${g}`,
+                    })),
+                  ]}
+                  className="px-2.5 py-1.5 bg-white dark:bg-[#1c1f29] border border-black/[0.12] dark:border-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7] rounded-xl text-xs"
+                />
               )}
 
-              <select
-                aria-label="Agrupar lista"
+              <CustomSelect
+                ariaLabel="Agrupar lista"
                 value={groupMode}
-                onChange={(e) => setGroupMode(e.target.value as GroupMode)}
-                className="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md text-xs"
-              >
-                <option value="zone">Agrupar por Zona (Crítica / Riesgosa / Segura)</option>
-                {availableGroups.length > 0 && (
-                  <option value="macrogroup">Agrupar por Sector (NORTE / CHACARITA / SUR)</option>
-                )}
-                <option value="district">Agrupar por Distrito</option>
-                <option value="flat">Lista continua</option>
-              </select>
+                onChange={(val) => setGroupMode(val as GroupMode)}
+                searchable={false}
+                options={[
+                  {value: 'zone', label: 'Agrupar por Zona (Crítica / Riesgosa / Segura)'},
+                  ...(availableGroups.length > 0
+                    ? [
+                        {
+                          value: 'macrogroup',
+                          label: 'Agrupar por Sector (NORTE / CHACARITA / SUR)',
+                        },
+                      ]
+                    : []),
+                  {value: 'district', label: 'Agrupar por Distrito'},
+                  {value: 'flat', label: 'Lista continua'},
+                ]}
+                className="px-2.5 py-1.5 bg-white dark:bg-[#1c1f29] border border-black/[0.12] dark:border-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7] rounded-xl text-xs"
+              />
 
-              <select
-                aria-label="Ordenar refugios"
+              <CustomSelect
+                ariaLabel="Ordenar refugios"
                 value={sortMode}
-                onChange={(e) => setSortMode(e.target.value as SortMode)}
-                className="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md text-xs"
-              >
-                <option value="risk-desc">Mayor riesgo primero</option>
-                <option value="risk-asc">Más seguros primero</option>
-                <option value="capacity-desc">Mayor capacidad</option>
-                <option value="name-asc">Nombre (A–Z)</option>
-              </select>
+                align="right"
+                onChange={(val) => setSortMode(val as SortMode)}
+                searchable={false}
+                options={[
+                  {value: 'risk-desc', label: 'Mayor riesgo primero'},
+                  {value: 'risk-asc', label: 'Más seguros primero'},
+                  {value: 'capacity-desc', label: 'Mayor capacidad'},
+                  {value: 'name-asc', label: 'Nombre (A–Z)'},
+                ]}
+                className="px-2.5 py-1.5 bg-white dark:bg-[#1c1f29] border border-black/[0.12] dark:border-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7] rounded-xl text-xs"
+              />
             </div>
           </div>
         </div>
@@ -1227,7 +1301,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                   allKeys.length > 0 && allKeys.every((k) => expandedGroups.has(k));
                 setExpandedGroups(allOpen ? new Set() : new Set(allKeys));
               }}
-              className="font-semibold text-[#0071e3] dark:text-[#2997ff] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
+              className="font-semibold text-[#33658A] dark:text-[#55DDE0] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
             >
               {groupedSections.every((g) => expandedGroups.has(g.key))
                 ? 'Contraer todo'

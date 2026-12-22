@@ -240,6 +240,7 @@ interface TerrariumRenderConfig {
   bfsResult: HydraulicFloodBfsResult | null;
   minElevM: number;
   maxElevM: number;
+  baseOpacity: number;
 }
 
 const BASEMAP_SOURCES: Record<
@@ -295,7 +296,8 @@ class TerrariumOverlayLayer extends L.GridLayer {
       prev.customDemKey === nextCfg.customDemKey &&
       prev.bfsResult === nextCfg.bfsResult &&
       prev.minElevM === nextCfg.minElevM &&
-      prev.maxElevM === nextCfg.maxElevM
+      prev.maxElevM === nextCfg.maxElevM &&
+      prev.baseOpacity === nextCfg.baseOpacity
     ) {
       return;
     }
@@ -338,6 +340,9 @@ class TerrariumOverlayLayer extends L.GridLayer {
           (156543.03392 * Math.cos(latRad)) / Math.pow(2, coords.z);
 
         const elevArr = new Float32Array(w * h);
+        const baseAlpha = Math.round(
+          Math.max(0, Math.min(1, cfgSnapshot.baseOpacity)) * 255
+        );
         const hasCustomDem = Boolean(getCustomDemOverride());
         for (let py = 0; py < h; py++) {
           let pLat = 0;
@@ -495,32 +500,36 @@ class TerrariumOverlayLayer extends L.GridLayer {
               );
             }
 
+            let pixelAlpha = baseAlpha;
+            let isOverlayTint = false;
+
             if (useBfsOverlay && bfsState !== -1) {
               if (bfsState === 2) {
-                // Connected floodwater under selected cota hídrica — smooth pixel-sharp azure blue
-                rgb = [
-                  Math.round(rgb[0] * 0.22 + 14 * 0.78),
-                  Math.round(rgb[1] * 0.22 + 165 * 0.78),
-                  Math.round(rgb[2] * 0.22 + 233 * 0.78),
-                ];
+                // Connected floodwater under selected cota hídrica — keep crisp & vivid independent of SRTM opacity
+                rgb = [14, 165, 233];
+                pixelAlpha = Math.max(baseAlpha, 205);
+                isOverlayTint = true;
               } else if (
                 bfsState === 1 &&
                 cfgSnapshot.renderMode === 'flood-risk'
               ) {
-                rgb = [
-                  Math.round(rgb[0] * 0.30 + 23 * 0.70),
-                  Math.round(rgb[1] * 0.30 + 100 * 0.70),
-                  Math.round(rgb[2] * 0.30 + 173 * 0.70),
-                ];
+                rgb = [23, 100, 173];
+                pixelAlpha = Math.max(baseAlpha, 196);
+                isOverlayTint = true;
               } else if (
                 bfsState === 3 &&
                 cfgSnapshot.renderMode === 'flood-risk'
               ) {
-                rgb = [
-                  Math.round(rgb[0] * 0.62 + 202 * 0.38),
-                  Math.round(rgb[1] * 0.62 + 138 * 0.38),
-                  Math.round(rgb[2] * 0.62 + 4 * 0.38),
-                ];
+                rgb =
+                  baseAlpha < 40
+                    ? [202, 138, 4]
+                    : [
+                        Math.round(rgb[0] * 0.5 + 202 * 0.5),
+                        Math.round(rgb[1] * 0.5 + 138 * 0.5),
+                        Math.round(rgb[2] * 0.5 + 4 * 0.5),
+                      ];
+                pixelAlpha = Math.max(baseAlpha, 140);
+                isOverlayTint = true;
               }
             }
 
@@ -536,28 +545,43 @@ class TerrariumOverlayLayer extends L.GridLayer {
                 const handVal = bfsHandArr[bfsRowOffset + hGx];
                 if (!Number.isNaN(handVal) && handVal <= 2.5 && slopeDeg <= 8.5) {
                   if (handVal <= 1.2) {
-                    // Critical pluvial/arroyo corridor (magenta-violet)
-                    rgb = [
-                      Math.round(rgb[0] * 0.26 + 192 * 0.74),
-                      Math.round(rgb[1] * 0.26 + 38 * 0.74),
-                      Math.round(rgb[2] * 0.26 + 211 * 0.74),
-                    ];
+                    // Critical pluvial/arroyo corridor (magenta-violet) — independent of SRTM opacity
+                    rgb =
+                      baseAlpha < 40
+                        ? [192, 38, 211]
+                        : [
+                            Math.round(rgb[0] * 0.22 + 192 * 0.78),
+                            Math.round(rgb[1] * 0.22 + 38 * 0.78),
+                            Math.round(rgb[2] * 0.22 + 211 * 0.78),
+                          ];
+                    pixelAlpha = Math.max(baseAlpha, 200);
+                    isOverlayTint = true;
                   } else {
-                    // Secondary low-HAND pluvial basin (soft purple)
-                    rgb = [
-                      Math.round(rgb[0] * 0.45 + 168 * 0.55),
-                      Math.round(rgb[1] * 0.45 + 85 * 0.55),
-                      Math.round(rgb[2] * 0.45 + 247 * 0.55),
-                    ];
+                    // Secondary low-HAND pluvial basin (soft purple) — independent of SRTM opacity
+                    rgb =
+                      baseAlpha < 40
+                        ? [168, 85, 247]
+                        : [
+                            Math.round(rgb[0] * 0.35 + 168 * 0.65),
+                            Math.round(rgb[1] * 0.35 + 85 * 0.65),
+                            Math.round(rgb[2] * 0.35 + 247 * 0.65),
+                          ];
+                    pixelAlpha = Math.max(baseAlpha, 165);
+                    isOverlayTint = true;
                   }
                 }
               }
             }
 
+            if (pixelAlpha === 0) {
+              continue;
+            }
+
             if (
               cfgSnapshot.highlightSafeZones &&
               isSafe &&
-              cfgSnapshot.renderMode !== 'flood-risk'
+              cfgSnapshot.renderMode !== 'flood-risk' &&
+              !isOverlayTint
             ) {
               rgb = [
                 Math.round(rgb[0] * 0.52 + 0 * 0.48),
@@ -595,7 +619,12 @@ class TerrariumOverlayLayer extends L.GridLayer {
             let g = Math.min(255, Math.round(rgb[1] * shade));
             let b = Math.min(255, Math.round(rgb[2] * shade));
 
-            if (cfgSnapshot.showContours && px < w - 1 && py < h - 1) {
+            if (
+              cfgSnapshot.showContours &&
+              baseAlpha > 0 &&
+              px < w - 1 &&
+              py < h - 1
+            ) {
               const bin = Math.floor(elev / cfgSnapshot.contourIntervalM);
               const binR = Math.floor(
                 elevArr[idx + 1] / cfgSnapshot.contourIntervalM
@@ -614,7 +643,7 @@ class TerrariumOverlayLayer extends L.GridLayer {
             outData[pOut] = r;
             outData[pOut + 1] = g;
             outData[pOut + 2] = b;
-            outData[pOut + 3] = 255;
+            outData[pOut + 3] = pixelAlpha;
           }
         }
 
@@ -888,6 +917,15 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
   const queriedBuildingBoxesRef = useRef<Set<string>>(new Set());
   const buildingsBoxCacheRef = useRef<Map<string, RealBuildingFootprint[]>>(new Map());
   const buildingsAbortRef = useRef<AbortController | null>(null);
+  const pendingFitRef = useRef<boolean>(false);
+  const isVisibleRef = useRef<boolean>(isVisible);
+  isVisibleRef.current = isVisible;
+  const [mapVersion, setMapVersion] = useState<number>(0);
+  const savedViewRef = useRef<{
+    districtId: string;
+    center: [number, number];
+    zoom: number;
+  } | null>(null);
 
   const hydroProfile = useMemo(() => getDistrictHydroProfile(district), [district]);
 
@@ -903,7 +941,9 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     const map = leafletMapRef.current;
     const refreshSize = () => {
       try {
-        map?.invalidateSize({animate: false});
+        const el = mapContainerRef.current;
+        if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;
+        map?.invalidateSize({animate: false, pan: false});
       } catch {
         /* ignore detached map */
       }
@@ -1882,122 +1922,189 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     };
   }, [activeBbox, buffer5kmBbox, district.id, district.lat, district.lon, scheduleTerrariumTick]);
 
-  // Initialize Leaflet map once
+  // Recreate Leaflet map cleanly whenever tab becomes visible or layout mode toggles
   useEffect(() => {
-    if (!mapContainerRef.current || leafletMapRef.current) return;
+    if (!isVisible) {
+      setOpenMapMenu(null);
+      setIsMapFullscreen(false);
+      return;
+    }
+    const container = mapContainerRef.current;
+    if (!container) return;
 
-    const map = L.map(mapContainerRef.current, {
-      center: [mapCenterLat, mapCenterLon],
-      zoom: 12,
-      zoomControl: true,
-      attributionControl: true,
-    });
+    let cancelled = false;
+    let initRafId = 0;
+    let resizeRafId = 0;
+    let resizeObs: ResizeObserver | null = null;
+    let map: L.Map | null = null;
 
-    const baseCfg = BASEMAP_SOURCES[basemap];
-    const baseLayer = L.tileLayer(baseCfg.url, {
-      attribution: baseCfg.attribution,
-      maxZoom: baseCfg.maxZoom,
-    }).addTo(map);
-
-    const terrariumLayer = new TerrariumOverlayLayer(
-      {
-        renderMode,
-        riverBaselineM,
-        districtDatumM: district.riverBaselineM,
-        contourIntervalM,
-        showHillshade,
-        showContours,
-        highlightSafeZones,
-        useConnectedBfs,
-        showHandOverlay,
-        customDemKey: customDemMeta ? customDemMeta.fileName : '',
-        bfsResult: null,
-        minElevM: district.minElevM,
-        maxElevM: district.maxElevM,
-      },
-      {
-        opacity: overlayOpacity,
-        maxNativeZoom: 13,
-        maxZoom: 18,
-        minZoom: 5,
-        zIndex: 250,
-      },
-      () => scheduleTerrariumTick()
-    ).addTo(map);
-
-    const forecastLayer = new ForecastFloodOverlayLayer(
-      {
-        enabled: false,
-        baseBfsResult: null,
-        projectedBfsResult: null,
-      },
-      {
-        opacity: 0.85,
-        maxNativeZoom: 13,
-        maxZoom: 18,
-        minZoom: 5,
-        zIndex: 275,
+    const mountFreshMap = () => {
+      if (cancelled || map) return;
+      if (container.clientWidth === 0 || container.clientHeight === 0) {
+        initRafId = requestAnimationFrame(mountFreshMap);
+        return;
       }
-    ).addTo(map);
 
-    const sentinelWaterLayer = new SentinelWaterOverlayLayer(
-      {
-        enabled: showSatelliteWater,
-        viewMode: satWaterMode,
-        sensorMode: satSensorMode,
-        s2Index: activeS2Index,
-        s1Method: activeS1Method,
-        mndwiThreshold: activeMndwiThreshold,
-        sarDbThreshold: activeSarDbThreshold,
-        sdwiThreshold: activeSdwiThreshold,
-        otsuBiasDb: activeOtsuBiasDb,
-        novItems: s2Scenes?.baselineItems ?? s2Scenes?.novemberItems ?? [],
-        curItems: s2Scenes?.currentItems ?? [],
-        fallbackCurItems: s2Scenes?.fallbackClearCurItems ?? [],
-        s1BaseItems: s2Scenes?.s1BaselineItems ?? [],
-        s1CurItems: s2Scenes?.s1CurrentItems ?? [],
-        jrcItems: s2Scenes?.jrcItems ?? [],
-        spatialMask: sentinelSpatialMask,
-      },
-      {
-        opacity: 0.88,
-        zIndex: 310,
-        keepBuffer: 4,
-      },
-      (metrics) => setSatMetrics(metrics)
-    ).addTo(map);
+      const saved =
+        savedViewRef.current && savedViewRef.current.districtId === district.id
+          ? savedViewRef.current
+          : null;
 
-    const vectorGroup = L.layerGroup().addTo(map);
-    const buildingsRenderer = L.canvas({padding: 0.35});
-    const buildingsGroup = L.layerGroup().addTo(map);
-    const markerGroup = L.layerGroup().addTo(map);
-    const sheltersGroup = L.layerGroup().addTo(map);
-    const defensesGroup = L.layerGroup().addTo(map);
-    const fieldValGroup = L.layerGroup().addTo(map);
-    const selectionGroup = L.layerGroup().addTo(map);
+      map = L.map(container, {
+        center: saved ? saved.center : [mapCenterLat, mapCenterLon],
+        zoom: saved ? saved.zoom : 12,
+        zoomControl: true,
+        attributionControl: true,
+        fadeAnimation: false,
+      });
 
-    leafletMapRef.current = map;
-    basemapLayerRef.current = baseLayer;
-    terrariumLayerRef.current = terrariumLayer;
-    forecastLayerRef.current = forecastLayer;
-    sentinelWaterLayerRef.current = sentinelWaterLayer;
-    vectorGroupRef.current = vectorGroup;
-    buildingsRendererRef.current = buildingsRenderer;
-    buildingsGroupRef.current = buildingsGroup;
-    markerLayerRef.current = markerGroup;
-    sheltersLayerRef.current = sheltersGroup;
-    defensesLayerRef.current = defensesGroup;
-    fieldValLayerRef.current = fieldValGroup;
-    selectionLayerRef.current = selectionGroup;
+      const baseLayer: L.TileLayer | null = null;
 
-    const resizeObs = new ResizeObserver(() => {
-      map.invalidateSize({animate: false});
-    });
-    resizeObs.observe(mapContainerRef.current);
+      const terrariumLayer = new TerrariumOverlayLayer(
+        {
+          renderMode,
+          riverBaselineM,
+          districtDatumM: district.riverBaselineM,
+          contourIntervalM,
+          showHillshade,
+          showContours,
+          highlightSafeZones,
+          useConnectedBfs,
+          showHandOverlay,
+          customDemKey: customDemMeta ? customDemMeta.fileName : '',
+          bfsResult: bfsFloodResult,
+          minElevM: district.minElevM,
+          maxElevM: district.maxElevM,
+          baseOpacity: overlayOpacity,
+        },
+        {
+          opacity: 1,
+          maxNativeZoom: 13,
+          maxZoom: 18,
+          minZoom: 5,
+          zIndex: 250,
+        },
+        () => scheduleTerrariumTick()
+      ).addTo(map);
+
+      const forecastLayer = new ForecastFloodOverlayLayer(
+        {
+          enabled: isForecastLayerActive,
+          baseBfsResult: bfsFloodResult,
+          projectedBfsResult,
+        },
+        {
+          opacity: 0.85,
+          maxNativeZoom: 13,
+          maxZoom: 18,
+          minZoom: 5,
+          zIndex: 275,
+        }
+      ).addTo(map);
+
+      const sentinelWaterLayer = new SentinelWaterOverlayLayer(
+        {
+          enabled: showSatelliteWater,
+          viewMode: satWaterMode,
+          sensorMode: satSensorMode,
+          s2Index: activeS2Index,
+          s1Method: activeS1Method,
+          mndwiThreshold: activeMndwiThreshold,
+          sarDbThreshold: activeSarDbThreshold,
+          sdwiThreshold: activeSdwiThreshold,
+          otsuBiasDb: activeOtsuBiasDb,
+          novItems: s2Scenes?.baselineItems ?? s2Scenes?.novemberItems ?? [],
+          curItems: s2Scenes?.currentItems ?? [],
+          fallbackCurItems: s2Scenes?.fallbackClearCurItems ?? [],
+          s1BaseItems: s2Scenes?.s1BaselineItems ?? [],
+          s1CurItems: s2Scenes?.s1CurrentItems ?? [],
+          jrcItems: s2Scenes?.jrcItems ?? [],
+          spatialMask: sentinelSpatialMask,
+        },
+        {
+          opacity: 0.88,
+          zIndex: 310,
+          keepBuffer: 4,
+        },
+        (metrics) => setSatMetrics(metrics)
+      ).addTo(map);
+
+      const vectorGroup = L.layerGroup().addTo(map);
+      const buildingsRenderer = L.canvas({padding: 0.35});
+      const buildingsGroup = L.layerGroup().addTo(map);
+      const markerGroup = L.layerGroup().addTo(map);
+      const sheltersGroup = L.layerGroup().addTo(map);
+      const defensesGroup = L.layerGroup().addTo(map);
+      const fieldValGroup = L.layerGroup().addTo(map);
+      const selectionGroup = L.layerGroup().addTo(map);
+
+      leafletMapRef.current = map;
+      basemapLayerRef.current = baseLayer;
+      terrariumLayerRef.current = terrariumLayer;
+      forecastLayerRef.current = forecastLayer;
+      sentinelWaterLayerRef.current = sentinelWaterLayer;
+      vectorGroupRef.current = vectorGroup;
+      buildingsRendererRef.current = buildingsRenderer;
+      buildingsGroupRef.current = buildingsGroup;
+      markerLayerRef.current = markerGroup;
+      sheltersLayerRef.current = sheltersGroup;
+      defensesLayerRef.current = defensesGroup;
+      fieldValLayerRef.current = fieldValGroup;
+      selectionLayerRef.current = selectionGroup;
+
+      if (!saved || pendingFitRef.current) {
+        const [west, south, east, north] = activeBboxRef.current;
+        pendingFitRef.current = false;
+        map.fitBounds(
+          [
+            [south, west],
+            [north, east],
+          ],
+          {padding: [20, 20], maxZoom: 14, animate: false}
+        );
+      }
+
+      resizeObs = new ResizeObserver(() => {
+        if (resizeRafId) cancelAnimationFrame(resizeRafId);
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = 0;
+          const el = mapContainerRef.current;
+          if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;
+          try {
+            map?.invalidateSize({animate: false, pan: false});
+          } catch {
+            /* ignore detached map */
+          }
+        });
+      });
+      resizeObs.observe(container);
+
+      setMapVersion((v) => v + 1);
+    };
+
+    mountFreshMap();
 
     return () => {
-      resizeObs.disconnect();
-      map.remove();
+      cancelled = true;
+      if (initRafId) cancelAnimationFrame(initRafId);
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
+      resizeObs?.disconnect();
+      if (map) {
+        try {
+          const size = map.getSize();
+          if (size.x > 0 && size.y > 0) {
+            const c = map.getCenter();
+            savedViewRef.current = {
+              districtId: district.id,
+              center: [c.lat, c.lng],
+              zoom: map.getZoom(),
+            };
+          }
+        } catch {
+          /* ignore */
+        }
+        map.remove();
+      }
       leafletMapRef.current = null;
       basemapLayerRef.current = null;
       terrariumLayerRef.current = null;
@@ -2013,7 +2120,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       selectionLayerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isVisible, simplified]);
 
   // Switch basemap tiles cleanly
   useEffect(() => {
@@ -2026,11 +2133,12 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     const nextLayer = L.tileLayer(cfg.url, {
       attribution: cfg.attribution,
       maxZoom: cfg.maxZoom,
+      opacity: 1,
       zIndex: 100,
     }).addTo(map);
     nextLayer.bringToBack();
     basemapLayerRef.current = nextLayer;
-  }, [basemap]);
+  }, [basemap, mapVersion]);
 
   // Render imported shelters overlay on main map
   useEffect(() => {
@@ -2070,7 +2178,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       `);
       marker.addTo(group);
     }
-  }, [shelters, showSheltersOverlay]);
+  }, [shelters, showSheltersOverlay, mapVersion]);
 
   // Render approximate coastal defense reference axes (with explicit disclaimer)
   useEffect(() => {
@@ -2104,7 +2212,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       `);
       line.addTo(group);
     }
-  }, [showCoastalDefenses, activeDistrictDefenses, district.riverBaselineM]);
+  }, [showCoastalDefenses, activeDistrictDefenses, district.riverBaselineM, mapVersion]);
 
   // Render local field validation points
   useEffect(() => {
@@ -2123,7 +2231,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       marker.bindPopup(`
         <div class="map-popup-root" style="min-width: 176px;">
           <div class="map-popup-title">${pt.label.replace(/</g, '&lt;')}</div>
-          <div class="map-popup-badge" style="background: ${isFlood ? '#0071e3' : '#6e6e73'};">
+          <div class="map-popup-badge" style="background: ${isFlood ? '#F26419' : '#6e6e73'};">
             Campo · ${isFlood ? 'Inundado' : 'Seco'}
           </div>
           <div class="map-popup-meta" style="font-family: var(--font-mono); font-size: 11px;">
@@ -2133,13 +2241,13 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       `);
       marker.addTo(group);
     }
-  }, [fieldPoints]);
+  }, [fieldPoints, mapVersion]);
 
   // Update Terrarium SRTM / Flood-Risk raster overlay styling & opacity
   useEffect(() => {
     const layer = terrariumLayerRef.current;
     if (!layer) return;
-    layer.setOpacity(overlayOpacity);
+    layer.setOpacity(1);
     layer.updateConfig({
       renderMode,
       riverBaselineM,
@@ -2154,6 +2262,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       bfsResult: bfsFloodResult,
       minElevM: district.minElevM,
       maxElevM: district.maxElevM,
+      baseOpacity: overlayOpacity,
     });
   }, [
     overlayOpacity,
@@ -2170,6 +2279,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     bfsFloodResult,
     district.minElevM,
     district.maxElevM,
+    mapVersion,
   ]);
 
   // Update dedicated coral-orange 14-day projected flood expansion layer
@@ -2181,7 +2291,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       baseBfsResult: bfsFloodResult,
       projectedBfsResult,
     });
-  }, [isForecastLayerActive, bfsFloodResult, projectedBfsResult]);
+  }, [isForecastLayerActive, bfsFloodResult, projectedBfsResult, mapVersion]);
 
   // Fetch Copernicus Sentinel-2 L2A & Sentinel-1 RTC scenes for active district
   useEffect(() => {
@@ -2248,6 +2358,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     activeOtsuBiasDb,
     s2Scenes,
     sentinelSpatialMask,
+    mapVersion,
   ]);
 
   // Emit satellite telemetry snapshot up for header CSV export
@@ -2454,6 +2565,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     selectedBarrio,
     activeBbox,
     profileLatOffsetKm,
+    mapVersion,
   ]);
 
   // Load HDX building footprints ONLY when a barrio is explicitly selected; pause when deselected
@@ -2546,7 +2658,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       if (debounceTimer) clearTimeout(debounceTimer);
       map.off('moveend', onMoveEnd);
     };
-  }, [scheduleTerrariumTick]);
+  }, [scheduleTerrariumTick, mapVersion]);
 
   const handleOpenBuildingsUpload = async (
     e: React.ChangeEvent<HTMLInputElement>
@@ -2811,13 +2923,26 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       cancelled = true;
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [showPolysOverlay, evaluatedBuildings]);
+  }, [showPolysOverlay, evaluatedBuildings, mapVersion]);
 
   // Fit map bounds when district / buffer / AOI changes
+  const activeBboxRef = useRef(activeBbox);
+  activeBboxRef.current = activeBbox;
+
   const fitMapToAoi = useCallback(() => {
     const map = leafletMapRef.current;
-    if (!map) return;
+    const el = mapContainerRef.current;
+    if (!map || !el || !isVisibleRef.current || el.clientWidth === 0 || el.clientHeight === 0) {
+      pendingFitRef.current = true;
+      return;
+    }
+    const size = map.getSize();
+    if (size.x === 0 || size.y === 0) {
+      pendingFitRef.current = true;
+      return;
+    }
     const [west, south, east, north] = activeBbox;
+    pendingFitRef.current = false;
     map.fitBounds(
       [
         [south, west],
@@ -2830,14 +2955,6 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
   useEffect(() => {
     fitMapToAoi();
   }, [fitMapToAoi]);
-
-  useEffect(() => {
-    if (!isVisible) return;
-    const timer = setTimeout(() => {
-      leafletMapRef.current?.invalidateSize();
-    }, 60);
-    return () => clearTimeout(timer);
-  }, [isVisible]);
 
   // Handle inspecting a specific coordinate with real Terrarium elevation
   const triggerPointInspection = useCallback(
@@ -2919,7 +3036,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       map.off('move', syncPopupPosition);
       map.off('zoom', syncPopupPosition);
     };
-  }, [triggerPointInspection, clickPopupOpen, selectedPoint.lat, selectedPoint.lon]);
+  }, [triggerPointInspection, clickPopupOpen, selectedPoint.lat, selectedPoint.lon, mapVersion]);
 
   // Render Asunción clickable landmark markers
   useEffect(() => {
@@ -2947,7 +3064,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       });
       marker.addTo(markerGroup);
     }
-  }, [district.id, triggerPointInspection]);
+  }, [district.id, triggerPointInspection, mapVersion]);
 
   // Render active selected crosshair ring on Leaflet
   useEffect(() => {
@@ -2973,7 +3090,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       fillOpacity: 1,
       interactive: false,
     }).addTo(selectionGroup);
-  }, [selectedPoint]);
+  }, [selectedPoint, mapVersion]);
 
   const inspectPoint = useCallback(
     (pt: InspectedPoint, allowOverride = true) => {
@@ -3485,7 +3602,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                   : 'bg-white dark:bg-white/[0.07] border-black/[0.09] dark:border-white/[0.11] text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.03] dark:hover:bg-white/[0.12]'
               }`}
             >
-              <Layers className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+              <Layers className="w-3.5 h-3.5 text-[#33658A] dark:text-[#55DDE0]" aria-hidden="true" />
               <span>Base: {basemapShortLabel}</span>
               <span className="opacity-60 font-mono tabular-nums">
                 {Math.round(overlayOpacity * 100)}%
@@ -3524,7 +3641,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                           onClick={() => setBasemap(id)}
                           className={`w-full flex items-center justify-between px-3 py-2 sm:py-1.5 rounded-xl text-[12.5px] sm:text-xs font-medium transition-colors cursor-pointer ${
                             active
-                              ? 'bg-[#0071e3]/12 dark:bg-[#0a84ff]/20 text-[#0071e3] dark:text-[#409cff] font-semibold'
+                              ? 'bg-[#33658A]/12 dark:bg-[#33658A]/20 text-[#33658A] dark:text-[#55DDE0] font-semibold'
                               : 'text-[#1d1d1f] dark:text-[#e5e5ea] hover:bg-black/[0.04] dark:hover:bg-white/[0.07]'
                           }`}
                         >
@@ -3556,8 +3673,11 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                     step="0.05"
                     value={overlayOpacity}
                     onChange={(e) => setOverlayOpacity(parseFloat(e.target.value))}
-                    className="w-full accent-[#0071e3] cursor-pointer"
+                    className="w-full accent-[#33658A] cursor-pointer"
                   />
+                  <p className="text-[10.5px] leading-snug text-[#6e6e73] dark:text-[#a1a1aa]">
+                    Solo ajusta el relieve SRTM; conectividad hidráulica, HAND y proyección mantienen su intensidad.
+                  </p>
                 </div>
               </div>
             )}
@@ -3848,8 +3968,8 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                 }
                 className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-xs font-medium transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap ${
                   openMapMenu === 'satellite'
-                    ? 'bg-[#0071e3] text-white border-[#0071e3] shadow-sm'
-                    : 'bg-[#0071e3]/10 dark:bg-[#0a84ff]/15 border-[#0071e3]/25 dark:border-[#0a84ff]/30 text-[#0071e3] dark:text-[#409cff] hover:bg-[#0071e3]/15 dark:hover:bg-[#0a84ff]/25'
+                    ? 'bg-[#33658A] text-white border-[#33658A] shadow-sm'
+                    : 'bg-[#33658A]/10 dark:bg-[#33658A]/15 border-[#33658A]/25 dark:border-[#55DDE0]/30 text-[#33658A] dark:text-[#55DDE0] hover:bg-[#33658A]/15 dark:hover:bg-[#33658A]/25'
                 }`}
               >
                 <Droplets className="w-3.5 h-3.5" aria-hidden="true" />
@@ -4359,7 +4479,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
             onClick={fitMapToAoi}
             className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-medium bg-white dark:bg-white/[0.07] hover:bg-black/[0.04] dark:hover:bg-white/[0.12] text-[#1d1d1f] dark:text-[#f5f5f7] rounded-full border border-black/[0.09] dark:border-white/[0.11] active:scale-[0.97] transition-all cursor-pointer whitespace-nowrap"
           >
-            <LocateFixed className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+            <LocateFixed className="w-3.5 h-3.5 text-[#33658A] dark:text-[#55DDE0]" aria-hidden="true" />
             <span>Encuadrar</span>
           </button>
           <button
@@ -4453,7 +4573,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                 <div className="text-[11px] font-medium text-[#6e6e73] dark:text-[#a1a1aa]">
                   Agua en {district.name}
                 </div>
-                <div className="text-lg sm:text-xl font-bold tracking-tight tabular-nums text-[#0071e3] dark:text-[#2997ff] mt-0.5">
+                <div className="text-lg sm:text-xl font-bold tracking-tight tabular-nums text-[#33658A] dark:text-[#55DDE0] mt-0.5">
                   {mainDistrictKm2.toFixed(1)} km²
                 </div>
                 <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1aa] truncate">
@@ -4677,12 +4797,12 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
             ref={mapWrapperRef}
             className={
               isMapFullscreen
-                ? 'apple-map-fullscreen bg-slate-100 dark:bg-slate-950 overflow-hidden'
+                ? 'apple-map-fullscreen bg-[#e8ecf2] dark:bg-[#181c26] overflow-hidden'
                 : `relative isolate z-0 w-full ${
                     simplified
                       ? 'h-[400px] sm:h-[520px] xl:h-[560px]'
                       : 'h-[380px] sm:h-[520px] xl:h-[600px]'
-                  } border border-black/[0.08] dark:border-white/[0.1] rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-950`
+                  } border border-black/[0.08] dark:border-white/[0.1] rounded-2xl overflow-hidden bg-[#e8ecf2] dark:bg-[#181c26]`
             }
           >
             <div
@@ -4714,7 +4834,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                     aria-label="Encuadrar área de estudio"
                     className="apple-map-control h-10 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold active:scale-95 cursor-pointer"
                   >
-                    <LocateFixed className="w-4 h-4 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+                    <LocateFixed className="w-4 h-4 text-[#33658A] dark:text-[#55DDE0]" aria-hidden="true" />
                     <span className="hidden sm:inline">Encuadrar</span>
                   </button>
                   <button
@@ -4906,7 +5026,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                           <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1aa]">
                             Sobre cota río
                           </div>
-                          <div className="font-mono font-semibold tabular-nums text-[#0071e3] dark:text-[#2997ff] mt-0.5">
+                          <div className="font-mono font-semibold tabular-nums text-[#33658A] dark:text-[#55DDE0] mt-0.5">
                             {clickedInspection.risk.heightAboveRiverM >= 0 ? '+' : ''}
                             {clickedInspection.risk.heightAboveRiverM.toFixed(1)} m
                           </div>
